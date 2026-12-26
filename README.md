@@ -6,6 +6,7 @@ Gravity Maze is a physics-based puzzle game created for the [GameDev.js Jam 2025
 - **Objective**: Navigate a ball through moving discs to reach the golden ring at the end of each level.
 - **Controls**:
   - Use **Arrow keys** or **WASD** to tilt the discs and guide the ball.
+  - Or use a **game controller**: left stick or cross to tilt, A or Start to begin and go on, LB and RB to change level.
   - Avoid letting the ball fall off the platforms.
   - Reach the golden ring to complete the level.
 - **Levels**: The game features multiple levels with increasing difficulty, including moving platforms in later stages.
