@@ -403,12 +403,59 @@ function updateLean() {
   if (keys.ArrowRight || keys.d) dx += 0.05;
   if (keys.ArrowUp || keys.w) dy += 0.05;
   if (keys.ArrowDown || keys.s) dy += -0.05;
+  const stick = readGamepads();
+  dx = Math.max(-0.05, Math.min(0.05, dx + stick.x * 0.05));
+  dy = Math.max(-0.05, Math.min(0.05, dy - stick.y * 0.05));
   lean.x = lean.x * 0.9 + dx;
   lean.y = lean.y * 0.9 + dy;
 }
 
+// Game controllers: the left stick or the cross tilts the discs, A or Start presses
+// the button on screen, LB and RB change level.
+const wasDown = {};
+function readGamepads() {
+  const stick = { x: 0, y: 0 };
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const pad of pads) {
+    if (!pad) continue;
+    const down = (b) => !!(pad.buttons[b] && pad.buttons[b].pressed);
+    const once = (b) => {
+      const id = `${pad.index}:${b}`;
+      const isNew = down(b) && !wasDown[id];
+      wasDown[id] = down(b);
+      return isNew;
+    };
+    const [x, y] = pad.axes;
+    if (Math.hypot(x, y) > 0.15) {
+      stick.x += x;
+      stick.y += y;
+    }
+    stick.x += down(15) - down(14);
+    stick.y += down(13) - down(12);
+    const confirm = [once(0), once(9)].some(Boolean);
+    const levels = once(5) - once(4);
+    if (confirm) pressMainButton();
+    else if (levels && descriptionOverlay.style.display === "none") {
+      const level = Math.max(1, Math.min(3, currentLevel + levels));
+      if (level !== currentLevel) levelSelector.children[level - 1].click();
+    }
+  }
+  return stick;
+}
+
+// The one button of the screen in front, if there is one: Start Game or Play Again.
+function pressMainButton() {
+  if (descriptionOverlay.style.display !== "none") startButton.click();
+  else if (victoryOverlay.style.display !== "none") restartButton.click();
+  else return false;
+  return true;
+}
+
 document.addEventListener("keydown", (event) => {
   keys[event.key] = true;
+  if ((event.key === "Enter" || event.key === " ") && !event.repeat && pressMainButton()) {
+    event.preventDefault();
+  }
 });
 
 document.addEventListener("keyup", (event) => {
@@ -477,12 +524,6 @@ function animate() {
     ringBody.shapes[0].boundingSphereRadius;
 
   if (distance < minDistance) {
-    console.log(
-      "Collision detected! Distance:",
-      distance,
-      "Min distance:",
-      minDistance
-    );
     victoryOverlay.style.display = "flex";
     if (currentLevel < 3) {
       levelCompleteText.textContent = `Level ${currentLevel} Complete!`;
@@ -535,9 +576,6 @@ function animate() {
   renderer.render(scene, camera);
 }
 
-// Start the animation
-console.log("Starting animation loop");
-animate();
 
 // Handle window resize
 window.addEventListener("resize", () => {
@@ -549,12 +587,8 @@ window.addEventListener("resize", () => {
 // Add collision event listener after all bodies are created
 console.log("Setting up collision listener...");
 world.addEventListener("collide", (event) => {
-  console.log("Collision detected!");
   const bodyA = event.bodyA;
   const bodyB = event.bodyB;
-
-  console.log("Body A:", bodyA);
-  console.log("Body B:", bodyB);
 
   // Check if the collision is between the ball and the ring
   if (
@@ -568,13 +602,6 @@ world.addEventListener("collide", (event) => {
     ballBody.angularVelocity.set(0, 0, 0);
   }
 });
-
-// Add debug logging for physics step
-const originalStep = world.step;
-world.step = function (dt) {
-  console.log("Physics step:", dt);
-  originalStep.call(this, dt);
-};
 
 // Create game description overlay
 const descriptionOverlay = document.createElement("div");
@@ -593,26 +620,27 @@ descriptionOverlay.style.fontFamily = "Arial, sans-serif";
 descriptionOverlay.style.zIndex = "1000";
 descriptionOverlay.style.textAlign = "center";
 descriptionOverlay.style.padding = "20px";
+descriptionOverlay.style.boxSizing = "border-box";
 
 const title = document.createElement("h1");
 title.textContent = "Gravity Maze";
-title.style.fontSize = "4em";
+title.style.fontSize = "min(4em, 9vh)";
 title.style.color = "#ffd700";
-title.style.marginBottom = "20px";
+title.style.margin = "0 0 2vh";
 title.style.textShadow = "2px 2px 4px rgba(0,0,0,0.5)";
 
 const description = document.createElement("p");
 description.textContent =
   "A physics-based puzzle game where you guide a ball through a series of rotating discs to reach the golden ring. Each level presents new challenges with moving platforms and gravity-defying obstacles.";
-description.style.fontSize = "1.5em";
-description.style.maxWidth = "800px";
-description.style.marginBottom = "40px";
+description.style.fontSize = "min(1.5em, 3.2vh)";
+description.style.maxWidth = "min(800px, 90vw)";
+description.style.margin = "0 0 3vh";
 description.style.lineHeight = "1.5";
 
 const requirements = document.createElement("div");
-requirements.style.fontSize = "1.2em";
-requirements.style.marginBottom = "40px";
-requirements.style.lineHeight = "1.8";
+requirements.style.fontSize = "min(1.2em, 2.6vh)";
+requirements.style.marginBottom = "2vh";
+requirements.style.lineHeight = "1.4";
 requirements.style.color = "#ffd700";
 
 const requirementsList = [
@@ -623,19 +651,19 @@ const requirementsList = [
 requirementsList.forEach((text) => {
   const p = document.createElement("p");
   p.textContent = text;
-  p.style.marginBottom = "8px";
+  p.style.margin = "0 0 1vh";
   requirements.appendChild(p);
 });
 
 const instructions = document.createElement("div");
-instructions.style.fontSize = "1.2em";
-instructions.style.marginBottom = "40px";
-instructions.style.lineHeight = "1.8";
+instructions.style.fontSize = "min(1.2em, 2.8vh)";
+instructions.style.marginBottom = "3vh";
+instructions.style.lineHeight = "1.4";
 
 const controls = document.createElement("p");
 controls.textContent = "Controls:";
 controls.style.fontWeight = "bold";
-controls.style.marginBottom = "10px";
+controls.style.margin = "0 0 1vh";
 
 const controlList = document.createElement("ul");
 controlList.style.listStyle = "none";
@@ -643,7 +671,8 @@ controlList.style.padding = "0";
 controlList.style.margin = "0";
 
 const controlsList = [
-  "Arrow keys OR WASD to rotate the disc",
+  "Arrow keys, WASD or a game controller to rotate the disc",
+  "Enter, or A on the controller, to start",
   "Guide the ball through the discs",
   "Avoid falling off the platforms",
   "Reach the golden ring to win",
@@ -652,7 +681,7 @@ const controlsList = [
 controlsList.forEach((text) => {
   const li = document.createElement("li");
   li.textContent = text;
-  li.style.marginBottom = "8px";
+  li.style.marginBottom = "1vh";
   controlList.appendChild(li);
 });
 
@@ -702,12 +731,12 @@ sizeWarning.style.fontFamily = "Arial, sans-serif";
 sizeWarning.style.zIndex = "1000";
 sizeWarning.style.display = "none";
 sizeWarning.textContent =
-  "Window too small! Please resize to at least 1280x720";
+  "Window too small! Please resize to at least 800x450";
 document.body.appendChild(sizeWarning);
 
 // Check viewport size
 function checkViewportSize() {
-  if (window.innerWidth < 1280 || window.innerHeight < 720) {
+  if (window.innerWidth < 800 || window.innerHeight < 450) {
     sizeWarning.style.display = "block";
   } else {
     sizeWarning.style.display = "none";
@@ -719,3 +748,6 @@ checkViewportSize();
 
 // Check on resize
 window.addEventListener("resize", checkViewportSize);
+
+// Start the animation, once everything it uses exists
+animate();
