@@ -6,11 +6,28 @@ const camera = new THREE.PerspectiveCamera(
   0.1,
   1000
 );
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = true;
+// A TV stick with little memory (in GB) has a slow graphics chip too: it gets simpler
+// light on the big surfaces, a round shadow under the ball only, and fewer pixels. Others keep everything.
+const isLight = navigator.deviceMemory <= 2;
+const renderer = new THREE.WebGLRenderer({ antialias: !isLight });
+let drawnWidth = 1280;
+function setDrawingSize() {
+  if (isLight) renderer.setPixelRatio(Math.min(1, drawnWidth / window.innerWidth));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
+setDrawingSize();
+renderer.shadowMap.enabled = !isLight;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
+
+// For what covers the screen, the discs and the grass: the same look without the
+// per-pixel light. A metal gives back less of its colour.
+function makeMaterial({ roughness, metalness, ...look }) {
+  if (!isLight) return new THREE.MeshStandardMaterial({ roughness, metalness, ...look });
+  const material = new THREE.MeshLambertMaterial(look);
+  material.color.multiplyScalar(1 - metalness);
+  return material;
+}
 
 // Set up physics world
 const world = new CANNON.World();
@@ -41,7 +58,7 @@ scene.add(directionalLight);
 
 // Create a ground plane
 const groundGeometry = new THREE.PlaneGeometry(100, 100); // Much larger ground
-const groundMaterial = new THREE.MeshStandardMaterial({
+const groundMaterial = makeMaterial({
   color: 0xffffff,
   roughness: 1.0,
   metalness: 0.0,
@@ -75,7 +92,7 @@ console.log("Ground body added to world");
 
 // Create first disc
 const discGeometry = new THREE.CylinderGeometry(5, 5, 0.5, 32);
-const discMaterial = new THREE.MeshStandardMaterial({
+const discMaterial = makeMaterial({
   color: 0x00ff00,
   roughness: 0.7,
   metalness: 0.3,
@@ -101,7 +118,7 @@ world.addBody(discBody);
 
 // Create second disc
 const disc2Geometry = new THREE.CylinderGeometry(5, 5, 0.5, 32);
-const disc2Material = new THREE.MeshStandardMaterial({
+const disc2Material = makeMaterial({
   color: 0x00ff00,
   roughness: 0.7,
   metalness: 0.3,
@@ -127,7 +144,7 @@ world.addBody(disc2Body);
 
 // Create third disc
 const disc3Geometry = new THREE.CylinderGeometry(5, 5, 0.5, 32);
-const disc3Material = new THREE.MeshStandardMaterial({
+const disc3Material = makeMaterial({
   color: 0x00ff00,
   roughness: 0.7,
   metalness: 0.3,
@@ -364,6 +381,68 @@ ball.position.set(0, 5, 0);
 scene.add(ball);
 console.log("Ball mesh created and added to scene");
 
+// The light version's shadow: a dark spot right under the ball, on the disc or the grass.
+const spot = isLight ? makeSpot() : null;
+function makeSpot() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const pen = canvas.getContext("2d");
+  const shade = pen.createRadialGradient(32, 32, 0, 32, 32, 32);
+  shade.addColorStop(0, "rgba(0,0,0,0.75)");
+  shade.addColorStop(0.5, "rgba(0,0,0,0.5)");
+  shade.addColorStop(1, "rgba(0,0,0,0)");
+  pen.fillStyle = shade;
+  pen.fillRect(0, 0, 64, 64);
+  const geometry = new THREE.PlaneGeometry(2.6, 2.6);
+  geometry.rotateX(-Math.PI / 2);
+  const mesh = new THREE.Mesh(
+    geometry,
+    new THREE.MeshBasicMaterial({
+      map: new THREE.CanvasTexture(canvas),
+      transparent: true,
+      depthWrite: false,
+    })
+  );
+  scene.add(mesh);
+  return mesh;
+}
+function placeSpot() {
+  const under = [disc, disc2, disc3].find((d) => {
+    d.updateMatrixWorld();
+    d.worldToLocal(spot.position.copy(ball.position));
+    return spot.position.y > 0 && Math.hypot(spot.position.x, spot.position.z) < 5;
+  });
+  if (under) {
+    spot.position.y = 0.27; // just above the disc, half a unit thick
+    under.localToWorld(spot.position);
+    spot.quaternion.copy(under.quaternion);
+  } else {
+    spot.position.set(ball.position.x, -0.98, ball.position.z);
+    spot.quaternion.identity();
+  }
+  const height = ball.position.y - spot.position.y;
+  spot.material.opacity = Math.max(0.25, Math.min(1, 1.2 - height / 8));
+}
+
+// Still under 28 frames a second: fewer pixels, down to 640 wide.
+let countedFrom = 0,
+  counted = 0,
+  lastFrame = 0;
+function keepUp(now) {
+  if (!countedFrom || now - lastFrame > 500) {
+    countedFrom = now; // the first frame, or back from a pause
+    counted = 0;
+  } else if (++counted && now - countedFrom > 2000) {
+    if ((counted * 1000) / (now - countedFrom) < 28 && drawnWidth > 640) {
+      drawnWidth = Math.max(640, Math.round(Math.min(drawnWidth, window.innerWidth) * 0.8));
+      setDrawingSize();
+    }
+    countedFrom = now;
+    counted = 0;
+  }
+  lastFrame = now;
+}
+
 // Create ball physics body
 const ballBody = new CANNON.Body({
   mass: 5,
@@ -463,8 +542,9 @@ document.addEventListener("keyup", (event) => {
 });
 
 // Animation loop
-function animate() {
+function animate(now = 0) {
   requestAnimationFrame(animate);
+  if (isLight) keepUp(now);
 
   // Step the physics world
   world.step(1 / 60);
@@ -573,6 +653,7 @@ function animate() {
   targetLookAt.copy(ball.position).add(cameraLookOffset);
   camera.lookAt(targetLookAt);
 
+  if (isLight) placeSpot();
   renderer.render(scene, camera);
 }
 
@@ -581,7 +662,7 @@ function animate() {
 window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  setDrawingSize();
 });
 
 // Add collision event listener after all bodies are created
